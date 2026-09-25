@@ -1,12 +1,24 @@
 """
-    tvhte(Y, Y0; t0, J, X=nothing, compute_se=true)
+    tvhte(Y, Y0; t0, J, X=nothing, compute_se=false)
 
 Two-step QMLE + Tweedie/Gaussian empirical-Bayes estimator for the
 Botosaru-Liu (2025) TV-HTE model. See the R companion for details.
 
 # Returns
-NamedTuple with `theta`, `prior`, `beta`, `se`, `loglik`,
+NamedTuple with `theta`, `prior`, `beta`, `loglik`,
 `lambda_hat`, `delta_path`, `t0`, `J`, `N`, `T`, `K`, `converged`.
+
+`g_tol` is the absolute gradient tolerance for the QMLE optimisation. Always
+check the returned `converged` flag before using a fit.
+
+!!! warning "Standard errors are not implemented"
+    There is no `se` field. `compute_se` previously defaulted to `true` and was
+    never read in the body, so the documented `se` was never returned and callers
+    had no way to notice. The default is now `false`, and passing `true` raises an
+    error rather than silently returning point estimates alone. Implementing this
+    means a score-based sandwich covariance: the model is a QMLE under a Gaussian
+    working prior, so the inverse Hessian is only valid when that working prior is
+    correctly specified.
 
 # Examples
 ```julia
@@ -33,7 +45,14 @@ fit3 = tvhte(sim3.Y, sim3.Y0; t0 = sim3.t0, J = sim3.J, compute_se = false)
 """
 function tvhte(Y::Matrix{Float64}, Y0::AbstractVector;
                t0, J::Int, X::Union{Nothing,Array{Float64,3}} = nothing,
-               compute_se::Bool = true, maxiter::Int = 500)
+               compute_se::Bool = false, maxiter::Int = 500,
+               g_tol::Float64 = 1e-6)
+    compute_se && error("""
+        TVHTE.jl: standard errors are not implemented, so `compute_se = true` is
+        refused rather than ignored. The estimator is a QMLE under a Gaussian
+        working prior; a valid SE needs a score-based sandwich covariance, which
+        has not been written or validated. Call with `compute_se = false` for
+        point estimates.""")
     N, T = size(Y)
     length(Y0) == N || throw(ArgumentError("Y0 length mismatch"))
     J >= 0 || throw(ArgumentError("J must be >= 0"))
@@ -103,7 +122,13 @@ function tvhte(Y::Matrix{Float64}, Y0::AbstractVector;
         -ll
     end
 
-    opt_res = optimize(nll, p0, BFGS(), Options(iterations = maxiter))
+    # Optim's default gradient tolerance is 1e-8. That is unrealistically tight
+    # for a finite-difference gradient of this marginal likelihood: the fit lands
+    # on the tolerance boundary, so the `converged` flag flips with numerical
+    # noise while the parameter estimates are unchanged to four decimals. Running
+    # the suite under `Pkg.test()`, which passes `--check-bounds=yes` and so
+    # changes vectorisation, was enough to flip it. Set the tolerance explicitly.
+    opt_res = optimize(nll, p0, BFGS(), Options(iterations = maxiter, g_abstol = g_tol))
     phat = minimizer(opt_res)
     par = unpack(phat)
     loglik = -opt_res.minimum

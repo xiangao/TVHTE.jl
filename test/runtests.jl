@@ -53,3 +53,15 @@ end
     @test size(cf.X) == (200, 6, 1)
     @test all(isfinite, cf.Y)
 end
+
+@testset "standard-error contract" begin
+    sim = simulate_tvhte(N = 100, T = 5, t0 = 3, J = 2, seed = 7)
+    # `compute_se` used to default to true and be silently ignored, so the
+    # documented `se` field was never returned and no caller could tell.
+    fit = tvhte(sim.Y, sim.Y0; t0 = sim.t0, J = sim.J)
+    @test !hasproperty(fit, :se)
+    @test fit.converged
+    # Asking for standard errors must fail loudly rather than be ignored.
+    @test_throws ErrorException tvhte(sim.Y, sim.Y0; t0 = sim.t0, J = sim.J,
+                                      compute_se = true)
+end
