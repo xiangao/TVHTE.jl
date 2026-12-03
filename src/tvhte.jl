@@ -85,6 +85,7 @@ function tvhte(Y::Matrix{Float64}, Y0::AbstractVector;
                  beta = K == 0 ? Float64[] : p[10:(9 + K)])
 
     unique_t0 = unique(t0_vec)
+    rows_by_cohort = Dict(t => findall(==(t), t0_vec) for t in unique_t0)
     build_ds(rho_Y, rho_delta) = Dict(t => unit_design(T, t, J, rho_Y, rho_delta)
                                        for t in unique_t0)
 
@@ -94,31 +95,34 @@ function tvhte(Y::Matrix{Float64}, Y0::AbstractVector;
         [vec(A * (reshape(X[i, :, :], T, K) * beta_vec)) for i in 1:N]
     end
 
+    function cohort_residuals(ds, rows, par, XB)
+        mom = unit_moments(ds, 0.0, par.rho_Y, par.sigma_U2, par.sigma_eps2,
+                           par.mu_alpha, par.mu_delta0, par.sigma_alpha2,
+                           par.sigma_delta0_2, par.cov_alpha_delta)
+        residual = transpose(Y[rows, :]) .- mom.mean .-
+                   (par.rho_Y .* (ds.A * ds.r)) * transpose(Y0[rows])
+        if XB !== nothing
+            residual .-= reduce(hcat, XB[rows])
+        end
+        return residual, cholesky(Symmetric(mom.cov))
+    end
+
     function nll(p)
         par = unpack(p)
         ds_dict = build_ds(par.rho_Y, par.rho_delta)
         XB = unit_Xbeta(ds_dict, par.beta)
         ll = 0.0
-        for i in 1:N
-            ds_i = ds_dict[t0_vec[i]]
-            Xi_beta = XB === nothing ? nothing : XB[i]
-            mom = unit_moments(ds_i, Float64(Y0[i]),
-                               par.rho_Y, par.sigma_U2, par.sigma_eps2,
-                               par.mu_alpha, par.mu_delta0,
-                               par.sigma_alpha2, par.sigma_delta0_2,
-                               par.cov_alpha_delta;
-                               Xi_beta = Xi_beta)
-            d = try
-                MvNormal(mom.mean, mom.cov)
-            catch
+        for (t, rows) in rows_by_cohort
+            residual, factor = try
+                cohort_residuals(ds_dict[t], rows, par, XB)
+            catch e
+                e isa PosDefException || rethrow()
                 return prevfloat(Inf)
             end
-            ll_i = logpdf(d, vec(Y[i, :]))
-            if !isfinite(ll_i)
-                return prevfloat(Inf)
-            end
-            ll += ll_i
+            z = factor.L \ residual
+            ll -= length(rows) * (T * log(2π) + logdet(factor)) / 2 + sum(abs2, z) / 2
         end
+        isfinite(ll) || return prevfloat(Inf)
         -ll
     end
 
@@ -139,41 +143,20 @@ function tvhte(Y::Matrix{Float64}, Y0::AbstractVector;
 
     mu_lambda = [par.mu_alpha, par.mu_delta0]
     lambda_hat = zeros(N, 2)
-    for i in 1:N
-        ds_i = ds_dict[t0_vec[i]]
-        Xi_beta = XB === nothing ? nothing : XB[i]
-        mom = unit_moments(ds_i, Float64(Y0[i]),
-                           par.rho_Y, par.sigma_U2, par.sigma_eps2,
-                           par.mu_alpha, par.mu_delta0,
-                           par.sigma_alpha2, par.sigma_delta0_2,
-                           par.cov_alpha_delta; Xi_beta = Xi_beta)
-        Sigma_lY = vcat(
-            (ds_i.A1 .* par.sigma_alpha2 .+ ds_i.AMc .* par.cov_alpha_delta)',
-            (ds_i.A1 .* par.cov_alpha_delta .+ ds_i.AMc .* par.sigma_delta0_2)'
-        )
-        inv_S_Y = inv(Matrix(mom.cov))
-        lambda_hat[i, :] = mu_lambda .+ Sigma_lY * inv_S_Y * (vec(Y[i, :]) .- mom.mean)
-    end
-
-    # Posterior event-time trajectory delta_{i, j}
     delta_path = zeros(N, J + 1)
-    delta_path[:, 1] .= lambda_hat[:, 2]
-    if J >= 1
-        for i in 1:N
-            ds_i = ds_dict[t0_vec[i]]
-            Xi_beta = XB === nothing ? nothing : XB[i]
-            mom = unit_moments(ds_i, Float64(Y0[i]),
-                               par.rho_Y, par.sigma_U2, par.sigma_eps2,
-                               par.mu_alpha, par.mu_delta0,
-                               par.sigma_alpha2, par.sigma_delta0_2,
-                               par.cov_alpha_delta; Xi_beta = Xi_beta)
-            Sigma_epsY = transpose(ds_i.AMW) .* par.sigma_eps2
-            inv_S_Y = inv(Matrix(mom.cov))
-            eps_hat = Sigma_epsY * inv_S_Y * (vec(Y[i, :]) .- mom.mean)
-            for j in 1:J
-                delta_path[i, j + 1] = par.rho_delta ^ j * lambda_hat[i, 2] +
-                                       sum(par.rho_delta .^ ((j - 1):-1:0) .* eps_hat[1:j])
-            end
+    for (t, rows) in rows_by_cohort
+        ds = ds_dict[t]
+        residual, factor = cohort_residuals(ds, rows, par, XB)
+        solved = factor \ residual
+        Sigma_lY = vcat(
+            (ds.A1 .* par.sigma_alpha2 .+ ds.AMc .* par.cov_alpha_delta)',
+            (ds.A1 .* par.cov_alpha_delta .+ ds.AMc .* par.sigma_delta0_2)'
+        )
+        lambda_hat[rows, :] = transpose(mu_lambda .+ Sigma_lY * solved)
+        delta_path[rows, 1] = lambda_hat[rows, 2]
+        eps_hat = (transpose(ds.AMW) .* par.sigma_eps2) * solved
+        for j in 1:J
+            delta_path[rows, j+1] = par.rho_delta .* delta_path[rows, j] .+ eps_hat[j, :]
         end
     end
 

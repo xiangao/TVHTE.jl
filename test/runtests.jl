@@ -34,6 +34,16 @@ end
                 compute_se = false)
     @test fit.converged
     @test abs(fit.theta.rho_Y - 0.5) < 0.25
+    th, pr = fit.theta, fit.prior
+    reference = sum(1:N) do i
+        ds = TVHTE.unit_design(7, cohorts[i], sim.J, th.rho_Y, th.rho_delta)
+        mom = TVHTE.unit_moments(ds, sim.Y0[i], th.rho_Y, th.sigma_U2, th.sigma_eps2,
+                                 pr.mu_alpha, pr.mu_delta0, pr.sigma_alpha2, pr.sigma_delta0_2,
+                                 pr.cov_alpha_delta)
+        r = sim.Y[i,:] - mom.mean
+        -(7log(2π) + logdet(mom.cov) + dot(r, mom.cov \ r))/2
+    end
+    @test fit.loglik ≈ reference rtol=1e-9
 end
 
 @testset "feedback + counterfactual" begin
