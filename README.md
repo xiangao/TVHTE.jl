@@ -13,15 +13,12 @@ Implements:
 
 ## Why
 
-Standard event-study TWFE regressions leave little room for residual serial
-dependence. When outcomes are persistent, event-time dummies can pick up
-persistence as well as the treatment effect. The result can look like
-pre-trends or biased post-treatment effects.
+Say sales were unusually low last month. Are they likely to be low this month too? Even
+after we take out the unit and time effects they may be. With a standard TWFE event study we
+can pick up this persistence in the event-time coefficients. We may think we have a
+pre-trend and we can get biased effects after treatment.
 
-`TVHTE.jl` fits the dynamic panel model with correlated random coefficients and
-an AR(1) structure on event-time effects. The feedback extension uses the
-homogeneous-feedback restriction from Botosaru and Liu (2026) to separate
-direct and indirect dynamic effects.
+Suppose I want to know how much of this year’s effect comes from last year’s. In `TVHTE.jl` we fit a dynamic panel with correlated random coefficients and allow the event-time effects to follow an AR(1). To distinguish the direct and indirect dynamic effects in the model with feedback we impose homogeneous feedback as in Botosaru and Liu (2026).
 
 ## Install
 

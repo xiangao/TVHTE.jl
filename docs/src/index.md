@@ -13,10 +13,10 @@ Implements:
 
 ## Why
 
-Standard event-study TWFE regressions leave little room for residual serial
-dependence. When outcomes are persistent, event-time dummies can pick up
-persistence as well as treatment effects. This can show up as pre-trends or
-biased post-treatment estimates.
+Say sales were unusually low last month. Are they likely to be low this month too? Even
+after we take out the unit and time effects they may be. With a standard TWFE event study we
+can pick up this persistence in the event-time coefficients. We may think we have a
+pre-trend and we can get biased effects after treatment.
 
 `TVHTE.jl` fits a dynamic panel with **correlated random coefficients
 on `(α_i, δ_{i0})`** and an **AR(1) on the event-time effects**:
